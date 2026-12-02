@@ -1,5 +1,6 @@
 import argparse
 import pathlib
+import traceback
 from pathlib import Path
 import threading
 from threading import Lock, Thread
@@ -712,6 +713,8 @@ class BaseSimulator:
             # This is expected when ROS shuts down - exit cleanly
             pass
         except Exception:
+            print("MuJoCo simulation thread failed:", flush=True)
+            traceback.print_exc()
             self.close()
 
     def __del__(self):

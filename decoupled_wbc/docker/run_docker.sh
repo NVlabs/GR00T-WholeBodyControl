@@ -106,6 +106,17 @@ function get_branch_id {
 is_arm64() { [ "$(dpkg --print-architecture)" = "arm64" ]; }
 is_amd64() { [ "$(dpkg --print-architecture)" = "amd64" ]; }
 
+# Check prerequisites before stopping or removing any existing containers.
+if ! command -v docker >/dev/null 2>&1; then
+    echo "Docker is not installed. Install Docker before running this script."
+    exit 1
+fi
+
+if [ "$INSTALL" = true ] && is_amd64 && ! command -v nvidia-container-runtime >/dev/null 2>&1; then
+    echo "NVIDIA Container Toolkit is not installed. GPU containers require the NVIDIA runtime."
+    exit 1
+fi
+
 # Get current user's username and UID
 if [ "$ROOT" = true ]; then
     USERNAME=root
@@ -352,27 +363,22 @@ setup_x11() {
 X11_ENABLED=false
 setup_x11 && X11_ENABLED=true
 
+XAUTHORITY_ARGS=""
+if [ "$X11_ENABLED" = true ]; then
+    HOST_XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+    if [ ! -f "$HOST_XAUTHORITY" ] && [ -f "/run/user/$(id -u)/gdm/Xauthority" ]; then
+        HOST_XAUTHORITY="/run/user/$(id -u)/gdm/Xauthority"
+    fi
+    if [ -f "$HOST_XAUTHORITY" ]; then
+        XAUTHORITY_ARGS="-e XAUTHORITY=$DOCKER_HOME_DIR/.Xauthority -v $HOST_XAUTHORITY:$DOCKER_HOME_DIR/.Xauthority:ro"
+    else
+        echo "X11 authorization file not found: $HOST_XAUTHORITY"
+    fi
+fi
+
 # Mount entire /dev directory for dynamic device access (including hidraw for joycon)
 # This allows JoyCon controllers to be detected even when connected after container launch
 sudo chmod g+r+w /dev/input/*
-
-# Detect GPU setup and set appropriate environment variables
-echo "Detecting GPU setup..."
-GPU_ENV_VARS=""
-
-# Check if we have both integrated and discrete GPUs (hybrid/Optimus setup)
-HAS_AMD_GPU=$(lspci | grep -i "vga\|3d\|display" | grep -i amd | wc -l)
-HAS_INTEL_GPU=$(lspci | grep -i "vga\|3d\|display" | grep -i intel | wc -l)
-HAS_NVIDIA_GPU=$(lspci | grep -i "vga\|3d\|display" | grep -i nvidia | wc -l)
-
-if [[ "$HAS_INTEL_GPU" -gt 0 ]] || [[ "$HAS_AMD_GPU" -gt 0 ]] && [[ "$HAS_NVIDIA_GPU" -gt 0 ]]; then
-    echo "Detected hybrid GPU setup (Intel/AMD integrated + NVIDIA discrete)"
-    echo "Setting NVIDIA Optimus environment variables for proper rendering offload..."
-    GPU_ENV_VARS="-e __NV_PRIME_RENDER_OFFLOAD=1 \
-    -e __VK_LAYER_NV_optimus=NVIDIA_only"
-else
-    GPU_ENV_VARS=""
-fi
 
 # Set GPU runtime based on architecture
 if is_arm64; then
@@ -391,12 +397,10 @@ DOCKER_RUN_ARGS="--hostname $HOSTNAME \
     --network=host \
     --privileged \
     --device=/dev \
-    $GPU_ENV_VARS \
     -p 5678:5678 \
     -e DISPLAY=$DISPLAY \
     -e NVIDIA_VISIBLE_DEVICES=all \
     -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute,utility \
-    -e __GLX_VENDOR_LIBRARY_NAME=nvidia \
     -e USERNAME=$USERNAME \
     -e DECOUPLED_WBC_DIR="$DOCKER_HOME_DIR/Projects/$WORKTREE_NAME" \
     -e PYTHONPATH="$DOCKER_HOME_DIR/Projects/$WORKTREE_NAME" \
@@ -404,7 +408,7 @@ DOCKER_RUN_ARGS="--hostname $HOSTNAME \
     -v /tmp/.X11-unix:/tmp/.X11-unix \
     -v $HOME/.ssh:$DOCKER_HOME_DIR/.ssh \
     -v $HOME/.gear:$DOCKER_HOME_DIR/.gear \
-    -v $HOME/.Xauthority:$DOCKER_HOME_DIR/.Xauthority \
+    $XAUTHORITY_ARGS \
     -v $PROJECT_DIR:$DOCKER_HOME_DIR/Projects/$(basename "$PROJECT_DIR")
     --device /dev/snd \
     --group-add audio \
