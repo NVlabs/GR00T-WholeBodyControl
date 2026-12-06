@@ -167,10 +167,10 @@ class G1GearWbcPolicy(Policy):
         assert self.obs_tensor.shape[1] == self.config["num_obs"]
 
     def set_use_teleop_policy_cmd(self, use_teleop_policy_cmd: bool):
+        # Upper-body-only goals also pass False while keyboard control is active.
+        if self.use_teleop_policy_cmd and not use_teleop_policy_cmd:
+            self.cmd = self.config["cmd_init"].copy()
         self.use_teleop_policy_cmd = use_teleop_policy_cmd
-        # Safety: When teleop is disabled, reset navigation to stop
-        if not use_teleop_policy_cmd:
-            self.cmd = self.config["cmd_init"].copy()  # Reset to safe default
 
     def set_goal(self, goal: Dict[str, Any]):
         """Set the goal for the policy.
