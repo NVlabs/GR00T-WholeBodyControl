@@ -850,7 +850,6 @@ class ImEvalCallback(TrainerCallback):
             self.terminate_state = torch.zeros(self.env.num_envs, device=self.device)
             self.progress_state = torch.zeros(self.env.num_envs, device=self.env.device)
 
-            self.success_rate = 0
             self.curr_steps = 0
 
             self.pbar.update(1)
@@ -874,7 +873,7 @@ class ImEvalCallback(TrainerCallback):
         if self._has_object and len(self.obj_pos_error_all) > 0:
             mean_obj_pos_err = np.mean([v for batch in self.obj_pos_error_all for v in batch])
             obj_str = f" | ObjPosErr: {mean_obj_pos_err:.4f}m"
-        update_str = f"Terminated: {self.terminate_state.sum().item()} | max frames: {curr_max} | steps {self.curr_steps} | env_loop: {self.env_eval_loop_idx} | eval_time: {eval_time:.1f}m | Start: {self.env.start_idx} | Succ rate: {self.success_rate:.3f} | Mpjpe: {np.mean(self.mpjpe_all) * 1000:.3f}{obj_str}"
+        update_str = f"Terminated: {self.terminate_state.sum().item()} | max frames: {curr_max} | steps {self.curr_steps} | env_loop: {self.env_eval_loop_idx} | eval_time: {eval_time:.1f}m | Start: {self.env.start_idx} | Succ rate: {self.success_rate:.3f} | Mpjpe: {np.mean(self.mpjpe_all):.3f}{obj_str}"
         self.pbar.set_description(update_str)
 
         return actor_state
