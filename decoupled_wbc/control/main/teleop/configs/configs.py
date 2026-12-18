@@ -62,8 +62,8 @@ def override_wbc_config(
 
     # g1 kp, kd, sim2real gap
     if config.env_type == "real":
-        # update waist pitch damping, index 14
-        wbc_config["MOTOR_KD"][14] = wbc_config["MOTOR_KD"][14] - 10
+        # update waist pitch damping, index 14 (clamp at 0 to avoid negative damping)
+        wbc_config["MOTOR_KD"][14] = max(0, wbc_config["MOTOR_KD"][14] - 10)
 
     return wbc_config
 
