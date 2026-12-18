@@ -100,9 +100,9 @@ def override_wbc_config(
             wbc_config[key] = key_to_value[key]
 
     # Sim-to-real KD gap: waist pitch (index 14) is over-damped in sim;
-    # reduce KD by 10 on the real robot to avoid sluggish response
+    # reduce KD by 10 on the real robot to avoid sluggish response (clamp at 0)
     if config.env_type == "real":
-        wbc_config["MOTOR_KD"][14] = wbc_config["MOTOR_KD"][14] - 10
+        wbc_config["MOTOR_KD"][14] = max(0, wbc_config["MOTOR_KD"][14] - 10)
 
     return wbc_config
 
