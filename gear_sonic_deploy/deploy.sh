@@ -208,6 +208,7 @@ show_usage() {
     echo "  --obs-config PATH       Set the observation config file (default: policy/configs/example.yaml)"
     echo "  --planner PATH          Set the planner model path (default: planner/example.onnx)"
     echo "  --motion-data PATH      Set the motion data path (default: reference/example_motion/)"
+    echo "  --user-ctrl             Keep internal control until handoff (real G1, zmq_manager)"
     echo "  --input-type TYPE       Set the input type (default: zmq_manager)"
     echo "  --output-type TYPE      Set the output type (default: ros2)"
     echo "  --zmq-host HOST         Set the ZMQ host (default: localhost)"
@@ -235,6 +236,7 @@ show_usage() {
 
 # Default interface mode
 INTERFACE_MODE="real"
+USER_CTRL=false
 
 # Default configuration values (can be overridden by command line)
 CHECKPOINT_DEFAULT="policy/release/model"
@@ -294,6 +296,10 @@ while [[ $# -gt 0 ]]; do
             fi
             MOTION_DATA="$2"
             shift 2
+            ;;
+        --user-ctrl)
+            USER_CTRL=true
+            shift
             ;;
         --input-type)
             if [[ -z "$2" ]]; then
@@ -401,6 +407,13 @@ CHECKPOINT_ENCODER="${CHECKPOINT}_encoder.onnx"
 
 # Additional flags for simulation mode
 EXTRA_ARGS=()
+if [[ "$USER_CTRL" == true ]]; then
+    if [[ "$ENV_TYPE" == "sim" || "$INPUT_TYPE" != "zmq_manager" ]]; then
+        echo "Error: --user-ctrl requires real hardware and --input-type zmq_manager" >&2
+        exit 1
+    fi
+    EXTRA_ARGS+=("--user-ctrl")
+fi
 if [[ "$ENV_TYPE" == "sim" ]]; then
     EXTRA_ARGS+=("--disable-crc-check")
     echo -e "${YELLOW}📋 Simulation mode: CRC check will be disabled${NC}"

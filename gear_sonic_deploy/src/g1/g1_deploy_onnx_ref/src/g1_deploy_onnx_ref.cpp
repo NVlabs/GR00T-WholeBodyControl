@@ -48,6 +48,7 @@
  *   --motor-kd-scale      | Scale selected hardware motor Kd gains
  */
 #include <cmath>
+#include <csignal>
 #include <cuda_runtime_api.h>
 #include <memory>
 #include <mutex>
@@ -138,6 +139,7 @@
 
 // Error monitor
 #include "../include/error_monitor.hpp"
+#include "../include/user_control.hpp"
 
 #include "audio_thread/audio_thread.hpp"
 
@@ -181,7 +183,7 @@ class G1Deploy {
     double duration_;      ///< Duration of the INIT ramp-up to default pose (3 s).
     int counter_;          ///< General-purpose tick counter.
     Mode mode_pr_;         ///< Ankle control mode (series PR vs. parallel AB).
-    uint8_t mode_machine_; ///< Robot variant code received from LowState.
+    std::atomic<uint8_t> mode_machine_; ///< Robot variant code received from LowState.
     
     // =========================================================================
     // Input interface and buffered input data
@@ -271,6 +273,8 @@ class G1Deploy {
     DataBuffer<HeadingState> heading_state_buffer_;
     DataBuffer<MovementState> movement_state_buffer_;
     
+    std::unique_ptr<UserControl> user_control_;
+    std::atomic<bool> idle_policy_{false};
     ChannelPublisherPtr<LowCmd_> lowcmd_publisher_;
     ChannelSubscriberPtr<LowState_> lowstate_subscriber_;
     ChannelSubscriberPtr<IMUState_> imutorso_subscriber_;
@@ -2180,7 +2184,8 @@ class G1Deploy {
       bool enable_motion_recording = false,
       std::array<double, 3> initial_compliance = {0.05, 0.05, 0.0},
       double initial_max_close_ratio = 1.0,
-      MotorGainScaleConfig motor_gain_scales = {})
+      MotorGainScaleConfig motor_gain_scales = {},
+      bool user_ctrl = false)
       : time_(0.0),
         publish_dt_(0.002),
         control_dt_(0.02),
@@ -2277,18 +2282,21 @@ class G1Deploy {
       planner_motion_->ReserveCapacity(1500, 29, 1, 1, 0, 0);
       planner_motion_->timesteps = 0;
       planner_motion_->name = "planner_motion";
-      // try to shutdown motion control-related service
-      msc_ = std::make_unique<unitree::robot::b2::MotionSwitcherClient>();
-      msc_->SetTimeout(5.0f);
-      msc_->Init();
-      std::string form, name;
-      while (msc_->CheckMode(form, name), !name.empty()) {
-        if (msc_->ReleaseMode()) std::cout << "Failed to switch to Release Mode\n";
-        sleep(5);
+      if (user_ctrl) {
+        user_control_ = std::make_unique<UserControl>(operator_state.stop);
+      } else {
+        msc_ = std::make_unique<unitree::robot::b2::MotionSwitcherClient>();
+        msc_->SetTimeout(5.0f);
+        msc_->Init();
+        std::string form, name;
+        while (msc_->CheckMode(form, name), !name.empty()) {
+          if (msc_->ReleaseMode()) std::cout << "Failed to switch to Release Mode\n";
+          sleep(5);
+        }
       }
 
       // create publisher
-      lowcmd_publisher_.reset(new ChannelPublisher<LowCmd_>(HG_CMD_TOPIC));
+      lowcmd_publisher_.reset(new ChannelPublisher<LowCmd_>(user_ctrl ? "rt/user_lowcmd" : HG_CMD_TOPIC));
       lowcmd_publisher_->InitChannel();
       // create subscriber
       lowstate_subscriber_.reset(new ChannelSubscriber<LowState_>(HG_STATE_TOPIC));
@@ -2521,12 +2529,13 @@ class G1Deploy {
       }
       else if (input_type == "zmq_manager") {
         input_interface_ = std::make_unique<ZMQManager>(
-          zmq_host, zmq_port, zmq_topic, "command", "planner", zmq_conflate, zmq_verbose
+          zmq_host, zmq_port, zmq_topic, user_ctrl ? "user_ctrl_command" : "command",
+          "planner", zmq_conflate, zmq_verbose
         );
         std::cout << "Initialized ZMQ manager" << std::endl;
         std::cout << "  Host: " << zmq_host << ":" << zmq_port << std::endl;
         std::cout << "  Pose topic: " << zmq_topic << std::endl;
-        std::cout << "  Command topic: command" << std::endl;
+        std::cout << "  Command topic: " << (user_ctrl ? "user_ctrl_command" : "command") << std::endl;
         std::cout << "  Planner topic: planner" << std::endl;
         std::cout << "  Conflate: " << (zmq_conflate ? "enabled" : "disabled") << std::endl;
         std::cout << "  Initial encoder mode: " << initial_encoder_mode_ << std::endl;
@@ -2669,6 +2678,7 @@ class G1Deploy {
         error_monitor_.update(motorstates);
       }
 
+      if (user_control_) user_control_->checkRemote(low_state);
       low_state_buffer_.SetData(low_state);
 
       // update mode machine
@@ -2696,7 +2706,13 @@ class G1Deploy {
       dds_low_command.mode_pr() = static_cast<uint8_t>(mode_pr_);
       dds_low_command.mode_machine() = mode_machine_;
 
-      const std::shared_ptr<const MotorCommand> mc = motor_command_buffer_.GetDataWithTime().data;
+      const auto policy = motor_command_buffer_.GetDataWithTime();
+      const auto* mc = policy.data.get();
+      if (user_control_) {
+        mc = user_control_->select(low_state_buffer_.GetDataWithTime(),
+                                   imu_torso_buffer_.GetDataWithTime(), policy, idle_policy_);
+        if (!mc) return;
+      }
       if (mc) {
         for (size_t i = 0; i < G1_NUM_MOTOR; i++) {
           dds_low_command.motor_cmd().at(i).mode() = 1; // 1:Enable, 0:Disable
@@ -2708,11 +2724,51 @@ class G1Deploy {
         }
 
         dds_low_command.crc() = Crc32Core((uint32_t*)&dds_low_command, (sizeof(dds_low_command) >> 2) - 1);
-        lowcmd_publisher_->Write(dds_low_command);
+        const bool sent = lowcmd_publisher_->Write(dds_low_command);
+        if (user_control_) {
+          user_control_->published(mc, sent);
+          if (!user_control_->active()) return;
+        }
       }
 
       // Publish Dex3 hand commands at the same publish cadence
       dex3_hands_.writeOnce();
+    }
+
+    void RunUserControl(int port) {
+      unitree::robot::g1::LocoClient client;
+      client.SetTimeout(0.15f);
+      client.Init();
+      zmq::context_t context;
+      zmq::socket_t socket(context, zmq::socket_type::rep);
+      socket.set(zmq::sockopt::linger, 0);
+      socket.set(zmq::sockopt::rcvtimeo, 10);
+      socket.bind("ipc://@sonic-g1-user-ctrl-" + std::to_string(port));
+      std::cout << "Waiting for user control request (internal control retained)" << std::endl;
+      auto next_check = std::chrono::steady_clock::now();
+      try {
+        while (!operator_state.stop && !UserControl::interrupted && !user_control_->faulted()) {
+          if (std::chrono::steady_clock::now() >= next_check) {
+            user_control_->checkOwner(client);
+            next_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+          }
+          zmq::message_t msg;
+          if (!socket.recv(msg)) continue;
+          const auto action = msg.to_string();
+          if (action == "take" && !user_control_->active()) {
+            std::lock_guard<std::mutex> lock(current_motion_mutex_);
+            reinitialize_heading_ = true;
+          }
+          const std::string reply = action == "take" || action == "release"
+              ? user_control_->request(client, action == "take") : "Invalid request";
+          std::cout << "[UserControl] " << action << ": " << reply << std::endl;
+          socket.send(zmq::buffer(reply));
+        }
+      } catch (const std::exception& e) {
+        std::cerr << "[UserControl] " << e.what() << std::endl;
+      }
+      operator_state.stop = true;
+      user_control_->shutdown(client);
     }
 
     /// Gracefully stop all threads and send a damping-only command.
@@ -2731,8 +2787,10 @@ class G1Deploy {
           planner_thread_ptr_.reset();
         }
       }
-      CreateDampingCommand();
-      LowCommandWriter();
+      if (!user_control_) {
+        CreateDampingCommand();
+        LowCommandWriter();
+      }
       std::cout << "Stop" << std::endl;
     }
 
@@ -2764,6 +2822,12 @@ class G1Deploy {
       const std::shared_ptr<const LowState_> ls = low_state_data.data;
       if (!ls) {
         return false;
+      }
+      if (user_control_) {
+        // The internal controller already supports the robot.
+        if (!imu_torso_buffer_.GetDataWithTime().data) return false;
+        program_state_ = ProgramState::WAIT_FOR_CONTROL;
+        return true;
       }
       MotorCommand motor_command_tmp;
       for (int i = 0; i < G1_NUM_MOTOR; ++i) {
@@ -3551,8 +3615,8 @@ class G1Deploy {
         (*record_input_file_) << motion_reader_.current_motion_index_ << ",";
         (*record_input_file_) << current_frame_ << ",";
         (*record_input_file_) << operator_state.play << ",";
-        (*record_input_file_) << operator_state.start << ",";
-        (*record_input_file_) << operator_state.stop << ",";
+        (*record_input_file_) << operator_state.start.load() << ",";
+        (*record_input_file_) << operator_state.stop.load() << ",";
 
         (*record_input_file_) << planner_state.enabled << ",";
         (*record_input_file_) << planner_state.initialized << ",";
@@ -3982,6 +4046,11 @@ class G1Deploy {
             operator_state.stop = true;
             return;
           }
+          if (user_control_) {
+            const auto movement = movement_state_buffer_.GetDataWithTime().data;
+            idle_policy_ = current_play_copy && current_motion_copy == planner_motion_ &&
+                           movement && movement->locomotion_mode == 0 && !has_vr_3point_data_;
+          }
           auto motor_command_end_time = std::chrono::steady_clock::now();
 
           // Update Dex3 hands max close ratio from keyboard-controlled value (X/C keys)
@@ -4167,6 +4236,7 @@ int main(int argc, char const* argv[]) {
     std::cout << "  --target-motion-logfile <path>: write target motion to a csv file if provided" << std::endl;
     std::cout << "  --planner-motion-logfile <path>: write planner motion to a csv file if provided" << std::endl;
     std::cout << "  --policy-input-logfile <path>: write policy input tensors to a csv file if provided" << std::endl;
+    std::cout << "  --user-ctrl  Retain internal control until local handoff (real G1, zmq_manager)" << std::endl;
     std::cout << "  --disable-crc-check: disable CRC validation for MuJoCo simulation" << std::endl;
     std::cout << "  --obs-config <path>: specify observation configuration YAML file" << std::endl;
     std::cout << "  --encoder-file <path>: specify encoder ONNX file (optional)" << std::endl;
@@ -4234,8 +4304,11 @@ int main(int argc, char const* argv[]) {
   std::array<double, 3> initial_compliance = {0.5, 0.5, 0.0}; // initial compliance is 0.5 for both hands (keyboard controllable)
   double initial_max_close_ratio = 1.0; // default allows full closure, use --max-close-ratio to limit
   MotorGainScaleConfig motor_gain_scales;
+  bool user_ctrl = false;
   for (int i = 4; i < argc; i++) {
-    if (std::string(argv[i]) == "--disable-crc-check") {
+    if (std::string(argv[i]) == "--user-ctrl") {
+      user_ctrl = true;
+    } else if (std::string(argv[i]) == "--disable-crc-check") {
       disableCrcCheck = true;
       std::cout << "[INFO] CRC checking disabled for MuJoCo simulation" << std::endl;
     } else if (std::string(argv[i]) == "--obs-config") {
@@ -4476,6 +4549,12 @@ int main(int argc, char const* argv[]) {
     }
   }
 
+  if (user_ctrl && (disableCrcCheck || networkInterface == "lo" || networkInterface == "lo0" ||
+                    inputType != "zmq_manager" || plannerFile.empty() || !playbackInputFile.empty())) {
+    std::cerr << "--user-ctrl requires real hardware, CRC, zmq_manager and a live planner" << std::endl;
+    return 1;
+  }
+
   std::cout << "[DEBUG] Creating G1Deploy object..." << std::endl;
   G1Deploy custom(
     networkInterface,
@@ -4506,10 +4585,17 @@ int main(int argc, char const* argv[]) {
     enableMotionRecording,
     initial_compliance,
     initial_max_close_ratio,
-    motor_gain_scales
+    motor_gain_scales,
+    user_ctrl
   );
   std::cout << "[DEBUG] G1Deploy object created successfully!" << std::endl;
   
+  if (user_ctrl) {
+    std::signal(SIGINT, [](int) { UserControl::interrupted = true; });
+    std::signal(SIGTERM, [](int) { UserControl::interrupted = true; });
+    custom.RunUserControl(zmq_port);
+  }
+
   // Main application loop - check both operator_state.stop and ROS2 status if using ROS2
 #if HAS_ROS2
   if (inputType == "ros2") {
