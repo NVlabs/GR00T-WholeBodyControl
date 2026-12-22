@@ -137,6 +137,14 @@ To deploy on the real G1 robot, run:
 ./deploy.sh real
 ```
 
+### Optional G1 user control handoff (experimental)
+
+On a 29-DoF G1 with user control firmware, start `./deploy.sh --input-type zmq_manager --user-ctrl real` to keep the internal controller running. Use a fall arrest rig with the feet on the ground and an independent emergency stop. Only switch while standing still in WALKRUN.
+
+The local Linux controller sends an IDLE planner frame and a start frame on `user_ctrl_command` (same format as `command`). Send `take` to the ZMQ REP socket `ipc://@sonic-g1-user-ctrl-5556` (suffix matches `--zmq-port`). Wait for `OK` before sending targets. To return, stop streaming, send IDLE and request `release`. Check the robot FSM if the reply is missing or reports an error.
+
+During user control, raw L2+B, a stop command or stale feedback requests PASSIVE (loss of support). Use `release` for a normal return to WALKRUN. This mode has not been validated on hardware.
+
 ## Online Visualization
 
 Start the visualizer and connect to a running `g1_deploy` executable:
