@@ -112,6 +112,13 @@ gear_sonic_deploy/
     └── observation_config.yaml
 ```
 
+The commands below pass `policy/release/observation_config_low_latency.yaml`
+from this repository instead of the downloaded `observation_config.yaml`, which
+lists the 2 anchor orientation entries of the encoder in the wrong order
+([#286](https://github.com/NVlabs/GR00T-WholeBodyControl/issues/286)). In older
+checkouts the repository's file has the same wrong order, so update your
+checkout first.
+
 ### C++ deployment inference
 
 Run the low-latency ONNX controller in simulation:
@@ -120,7 +127,7 @@ Run the low-latency ONNX controller in simulation:
 cd gear_sonic_deploy
 ./deploy.sh \
     --cp policy/low_latency/model \
-    --obs-config policy/low_latency/observation_config.yaml \
+    --obs-config policy/release/observation_config_low_latency.yaml \
     sim
 ```
 
@@ -130,7 +137,7 @@ Run it for VLA or teleoperation on the real robot:
 cd gear_sonic_deploy
 ./deploy.sh \
     --cp policy/low_latency/model \
-    --obs-config policy/low_latency/observation_config.yaml \
+    --obs-config policy/release/observation_config_low_latency.yaml \
     --input-type zmq_manager \
     real
 ```
@@ -172,7 +179,7 @@ through launcher flags:
 ```bash
 python gear_sonic/scripts/launch_inference.py \
     --deploy-checkpoint policy/low_latency/model \
-    --deploy-obs-config policy/low_latency/observation_config.yaml \
+    --deploy-obs-config policy/release/observation_config_low_latency.yaml \
     --camera-host 192.168.123.164 \
     --prompt "pick up the cup"
 ```
