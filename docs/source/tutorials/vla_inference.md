@@ -137,7 +137,7 @@ observation config:
 cd gear_sonic_deploy
 ./deploy.sh \
     --cp policy/low_latency/model \
-    --obs-config policy/low_latency/observation_config.yaml \
+    --obs-config policy/release/observation_config_low_latency.yaml \
     --input-type zmq_manager \
     real
 ```
@@ -150,7 +150,7 @@ For simulation, replace `real` with `sim`. The `--cp` value is a model prefix:
 ```bash
 python gear_sonic/scripts/launch_inference.py \
     --deploy-checkpoint policy/low_latency/model \
-    --deploy-obs-config policy/low_latency/observation_config.yaml \
+    --deploy-obs-config policy/release/observation_config_low_latency.yaml \
     --camera-host 192.168.123.164 \
     --prompt "pick up the cup"
 ```
@@ -249,7 +249,7 @@ Low-latency variant:
 ```bash
 python gear_sonic/scripts/launch_inference.py \
     --deploy-checkpoint policy/low_latency/model \
-    --deploy-obs-config policy/low_latency/observation_config.yaml \
+    --deploy-obs-config policy/release/observation_config_low_latency.yaml \
     --camera-host 192.168.123.164 \
     --prompt "pick up the apple"
 ```
@@ -260,7 +260,7 @@ Manual C++ deploy equivalent:
 cd gear_sonic_deploy
 ./deploy.sh \
     --cp policy/low_latency/model \
-    --obs-config policy/low_latency/observation_config.yaml \
+    --obs-config policy/release/observation_config_low_latency.yaml \
     --input-type zmq_manager \
     real
 ```

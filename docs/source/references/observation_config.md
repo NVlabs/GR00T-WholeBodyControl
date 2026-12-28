@@ -61,9 +61,9 @@ encoder:
       enabled: true
     - name: "motion_joint_velocities_10frame_step5"
       enabled: true
-    - name: "motion_anchor_orientation_10frame_step5"
-      enabled: true
     - name: "motion_root_z_position_10frame_step5"
+      enabled: true
+    - name: "motion_anchor_orientation_10frame_step5"
       enabled: true
   encoder_modes:            # Optional: per-mode observation requirements
     - name: "g1"
@@ -81,7 +81,7 @@ encoder:
 |---|---|
 | `dimension` | Token output dimension (must match encoder ONNX model output). Set to 0 or omit to disable encoder. |
 | `use_fp16` | Use FP16 precision for encoder TensorRT engine (default: false). |
-| `encoder_observations` | Observations fed to the encoder (superset of all modes). Same name/enabled format as policy observations. |
+| `encoder_observations` | Observations fed to the encoder (superset of all modes). Same name/enabled format as policy observations. List them in the order of `TokenizerCfg` in `gear_sonic/envs/manager_env/mdp/observations.py`, which the encoder export prints as `Required tokenizer observations`: only their total size is checked against the encoder. |
 | `encoder_modes` | *(Optional)* Per-mode observation requirements. Observations not in a mode's `required_observations` are zero-filled, saving computation. |
 
 Run with `--encoder-file <path>` to load the encoder model. If omitted, `token_state` can be set externally via ROS2/ZMQ.
@@ -414,9 +414,9 @@ encoder:
       enabled: true
     - name: "motion_joint_velocities_10frame_step5"  # 290D
       enabled: true
-    - name: "motion_anchor_orientation_10frame_step5" # 60D
-      enabled: true
     - name: "motion_root_z_position_10frame_step5"   # 10D
+      enabled: true
+    - name: "motion_anchor_orientation_10frame_step5" # 60D
       enabled: true
 ```
 

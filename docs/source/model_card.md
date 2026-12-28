@@ -9,7 +9,7 @@ deployment.
 | Model | Hugging Face location | SMPL reference input | Intended use and comments |
 |---|---|---|---|
 | **Default SONIC (original release)** | Top-level `model_encoder.onnx`, `model_decoder.onnx`, and `observation_config.yaml`; training checkpoint at `sonic_release/last.pt` | 10 future frames at 20 ms spacing, approximately 200 ms of reference lookahead | Default general-purpose SONIC controller for motion tracking, planning, teleoperation, and compatibility with existing deployments. G1 and teleoperation future-reference observations use `step5`. |
-| **Low-latency teleoperation** | [`low_latency/`](https://huggingface.co/nvidia/GEAR-SONIC/tree/main/low_latency) | 4 future frames at 20 ms spacing, approximately 80 ms of reference lookahead | Intended for more responsive whole-body teleoperation and VLA execution. G1 and teleoperation future-reference observations use `step1`. Use its encoder, decoder, and observation config together. |
+| **Low-latency teleoperation** | [`low_latency/`](https://huggingface.co/nvidia/GEAR-SONIC/tree/main/low_latency) | 4 future frames at 20 ms spacing, approximately 80 ms of reference lookahead | Intended for more responsive whole-body teleoperation and VLA execution. G1 and teleoperation future-reference observations use `step1`. Use its encoder and decoder with `gear_sonic_deploy/policy/release/observation_config_low_latency.yaml` from this repository. |
 | **SONIC v1.1** | [`sonic_v1_1/`](https://huggingface.co/nvidia/GEAR-SONIC/tree/main/sonic_v1_1) | 10 future frames at 20 ms spacing, approximately 200 ms of reference lookahead | Uses robot-heading-normalized target orientation and was trained with wrist-pose augmentation. Intended for heading-stable whole-body teleoperation and SONIC-backed VLA policies that use this controller. G1 and teleoperation future-reference observations use `step5`; this is not the low-latency model. |
 
 ```{image} _static/sonic_v1_1_demo.gif
@@ -87,7 +87,7 @@ python download_from_hf.py --low-latency
 cd gear_sonic_deploy
 ./deploy.sh \
     --cp policy/low_latency/model \
-    --obs-config policy/low_latency/observation_config.yaml \
+    --obs-config policy/release/observation_config_low_latency.yaml \
     --input-type zmq_manager \
     real
 ```
@@ -126,13 +126,13 @@ For the low-latency model:
 ```bash
 python gear_sonic/scripts/launch_inference.py \
     --deploy-checkpoint policy/low_latency/model \
-    --deploy-obs-config policy/low_latency/observation_config.yaml \
+    --deploy-obs-config policy/release/observation_config_low_latency.yaml \
     --camera-host 192.168.123.164 \
     --prompt "pick up the cup"
 ```
 
-For SONIC v1.1, replace the two `policy/low_latency/` paths above with
-`policy/sonic_v1_1/` and add:
+For SONIC v1.1, use `policy/sonic_v1_1/model` and
+`policy/sonic_v1_1/observation_config.yaml` instead, and add:
 
 ```text
 --deploy-motor-kp-scale 4,10=1.5
