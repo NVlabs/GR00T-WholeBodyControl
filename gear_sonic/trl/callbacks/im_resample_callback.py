@@ -22,4 +22,10 @@ class ImResampleCallback(TrainerCallback):
         )
 
         if should_resample and not should_skip:
-            self.env.resample_motion()
+            reset_obs = self.env.resample_motion()
+            next_obs = kwargs.get("next_obs")
+            if reset_obs is not None and next_obs is not None:
+                # Keep the first policy input in sync with the new episode.
+                fresh = {k: v.to(self.device) for k, v in reset_obs.items()}
+                next_obs.clear()
+                next_obs.update(fresh)
