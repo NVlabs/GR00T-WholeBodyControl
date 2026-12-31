@@ -1916,7 +1916,9 @@ class TRLPPOTrainer(PPOTrainer):  # noqa: F405
             # gc.collect()
             # torch.cuda.empty_cache()
 
-            self.control = self.callback_handler.on_step_end(args, self.state, self.control)
+            self.control = self.callback_handler.on_step_end(
+                args, self.state, self.control, next_obs=obs_dict
+            )
 
             if self.control.should_training_stop:
                 break

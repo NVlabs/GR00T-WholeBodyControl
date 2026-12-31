@@ -1065,7 +1065,7 @@ class ManagerEnvWrapper:
             max_num_seqs=min(self.num_envs, self.motion_command.max_num_load_motions)
         )
         if res:
-            self.reset_all()
+            return self.reset_all()
         else:
             logger.info("No new motions loaded, skipping reset")  # noqa: RUF100, T201
 
